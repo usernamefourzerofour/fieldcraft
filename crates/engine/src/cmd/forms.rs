@@ -38,7 +38,8 @@ pub const ANSYS_XML: &[Field] = &[
     path("path", "Engineering Data XML", false).req().help("Select a UTF-8 Ansys Engineering Data XML file."),
     text("material", "Source material").hint("all materials").help("Optional exact material name in the XML."),
     text("name", "New name").help("Optional new name for a single material. Existing materials are never overwritten."),
-    flag("allow_partial", "Allow partial import").help("Accept reported omissions. Tables and invalid units in supported properties still stop the import."),
+    flag("allow_partial", "Allow partial import")
+        .help("Accept reported omissions. Tables and invalid units in supported properties still stop the import."),
 ];
 
 pub const MATERIAL_LIBRARY_LIST: &[Field] =

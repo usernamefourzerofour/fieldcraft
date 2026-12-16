@@ -115,7 +115,9 @@ enum PickerAction {
     DeckPath {
         opening: u64,
     },
-    AnsysPath { opening: u64 },
+    AnsysPath {
+        opening: u64,
+    },
     /// File › Run Script…: run the chosen JSON script.
     Script,
 }

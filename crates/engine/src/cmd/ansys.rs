@@ -2,9 +2,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fieldcraft_io::roots::Access;
-use fieldcraft_model::{TemperatureDependent, TemperatureTable};
 use fieldcraft_model::materials::{Directional, Elastic, Material, Plastic, Strength, Thermal};
 use fieldcraft_model::units::{Quantity as Q, Unit};
+use fieldcraft_model::{TemperatureDependent, TemperatureTable};
 use roxmltree::{Document, Node, ParsingOptions};
 use serde_json::{Value, json};
 
@@ -90,11 +90,15 @@ impl Values<'_> {
             if label.is_empty() || label.len() > 128 {
                 return Err(bad(format!("Invalid or missing units for {key}")));
             }
-            let symbol = label.split_whitespace().map(|u| match u {
-                "C" => "°C",
-                "C^-1" => "K^-1",
-                other => other,
-            }).collect::<Vec<_>>().join("*");
+            let symbol = label
+                .split_whitespace()
+                .map(|u| match u {
+                    "C" => "°C",
+                    "C^-1" => "K^-1",
+                    other => other,
+                })
+                .collect::<Vec<_>>()
+                .join("*");
             let si = Unit::parse(&symbol).and_then(|u| quantity.to_si(value, &u)).map_err(|e| bad(format!("{key} [{label}]: {e}")))?;
             values.push(si);
         }
@@ -117,7 +121,7 @@ impl Values<'_> {
         if temperatures.len() != values.len() {
             return Err(bad(format!("Mismatched temperature rows for {key}")));
         }
-        let table = TemperatureTable(temperatures.into_iter().zip(values).map(|(t,v)| [t,v]).collect());
+        let table = TemperatureTable(temperatures.into_iter().zip(values).map(|(t, v)| [t, v]).collect());
         table.validate(key)?;
         let value = table.value(fieldcraft_model::units::CELSIUS_ZERO + 20.0);
         *dest = Some(table);
@@ -221,7 +225,12 @@ fn convert(bulk: N<'_>, meta: &Metadata<'_>, warnings: &mut Vec<String>) -> Resu
         if expansion.is_some() && reference.is_none() {
             warnings.push(format!("{}: no zero-strain temperature, using 0 °C", name(bulk)?));
         }
-        m.thermal = Some(Thermal { conductivity, specific_heat, expansion, reference_temperature: reference.unwrap_or(fieldcraft_model::units::CELSIUS_ZERO) });
+        m.thermal = Some(Thermal {
+            conductivity,
+            specific_heat,
+            expansion,
+            reference_temperature: reference.unwrap_or(fieldcraft_model::units::CELSIUS_ZERO),
+        });
     }
     if !curves.is_empty() {
         warnings.push(format!("{}: temperature curves retained. Constant properties use 20 °C, clamped to the available range", name(bulk)?));
@@ -239,6 +248,9 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn apply(s: &mut Session, p: &Value, xml: &str) -> Result<Value> {
+    if let Some(key) = p.as_object().and_then(|o| o.keys().find(|k| !matches!(k.as_str(), "path" | "material" | "name" | "allow_partial"))) {
+        return Err(bad(format!("Unknown import parameter {key}")));
+    }
     let selected = super::opt::<&str>(p, "material")?.filter(|x| !x.is_empty());
     let rename = super::opt::<&str>(p, "name")?.filter(|x| !x.is_empty());
     let partial = super::opt::<bool>(p, "allow_partial")?.unwrap_or(false);
@@ -280,6 +292,13 @@ fn apply(s: &mut Session, p: &Value, xml: &str) -> Result<Value> {
     if !partial && !warnings.is_empty() {
         return Err(bad(format!("Review before enabling partial import: {}", warnings.join(", "))));
     }
+    let mut names = BTreeSet::new();
+    for (_, target, _) in &pending {
+        fieldcraft_model::check_name("material", target)?;
+        if s.model.material(target).is_some() || !names.insert(*target) {
+            return Err(bad(format!("Material {target} already exists. Select one source material and give it a new name")));
+        }
+    }
     let mut report = Vec::new();
     for (source, target, m) in pending {
         report.push(json!({"source": source, "name": target, "material_si": m}));
@@ -313,6 +332,54 @@ mod tests {
     }
 
     #[test]
+    fn multiple_materials_and_conflicts_are_atomic() {
+        let extra = r#"<Material><BulkDetails><Name>B</Name><PropertyData property="elastic">
+        <ParameterValue parameter="n"><Data>0.3</Data></ParameterValue>
+        <ParameterValue parameter="e"><Data>120000000000</Data></ParameterValue>
+        </PropertyData></BulkDetails></Material><Metadata>"#;
+        let xml = XML.replace("<Metadata>", extra);
+        let mut s = Session::default();
+        apply(&mut s, &json!({"material": "B"}), &xml).unwrap();
+        assert!(apply(&mut s, &json!({}), &xml).is_err());
+        assert!(s.model.material("A & B").is_none());
+        let reply = apply(&mut Session::default(), &json!({}), &xml).unwrap();
+        assert_eq!(reply["materials"][1]["material_si"]["elastic"]["young"], 120000000000.0);
+    }
+
+    #[test]
+    fn orthotropic_axes_follow_labels() {
+        let mut properties = String::new();
+        let mut details = String::new();
+        for (i, (key, value, units)) in [
+            ("Young's Modulus X direction", 80.0, "GPa"),
+            ("Young's Modulus Y direction", 50.0, "GPa"),
+            ("Young's Modulus Z direction", 40.0, "GPa"),
+            ("Poisson's Ratio XY", 0.21, ""),
+            ("Poisson's Ratio YZ", 0.23, ""),
+            ("Poisson's Ratio XZ", 0.22, ""),
+            ("Shear Modulus XY", 15.0, "GPa"),
+            ("Shear Modulus YZ", 13.0, "GPa"),
+            ("Shear Modulus XZ", 14.0, "GPa"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            properties.push_str(&format!(r#"<ParameterValue parameter="p{i}"><Data>{value}</Data></ParameterValue>"#));
+            let u = if units.is_empty() { "<Unitless/>".to_string() } else { format!("<Units><Unit><Name>{units}</Name></Unit></Units>") };
+            details.push_str(&format!(r#"<ParameterDetails id="p{i}"><Name>{key}</Name>{u}</ParameterDetails>"#));
+        }
+        let xml = format!(
+            r#"<EngineeringData><Materials><MatML_Doc><Material><BulkDetails><Name>O</Name>
+            <PropertyData property="p">{properties}</PropertyData></BulkDetails></Material>
+            <Metadata><PropertyDetails id="p"><Name>Elasticity</Name></PropertyDetails>{details}</Metadata></MatML_Doc></Materials></EngineeringData>"#
+        );
+        let reply = apply(&mut Session::default(), &json!({}), &xml).unwrap();
+        let e = &reply["materials"][0]["material_si"]["elastic"];
+        assert_eq!(e["poisson"], json!([0.21, 0.22, 0.23]));
+        assert_eq!(e["shear"], json!([15e9, 14e9, 13e9]));
+    }
+
+    #[test]
     fn temperatures_and_mixed_units() {
         let xml = r#"<EngineeringData><Materials><MatML_Doc><Material><BulkDetails><Name>T</Name>
         <PropertyData property="p">
@@ -333,8 +400,13 @@ mod tests {
 
     #[test]
     fn rejects_bad_xml_units_and_tables() {
-        for input in [XML.replace("MPa", "m"), XML.replace("123456", "1,2"), XML.replace("123456", "NaN"),
-            XML.replace("parameter=\"n\"", "parameter=\"missing\""), "<!DOCTYPE x><x/>".to_string()] {
+        for input in [
+            XML.replace("MPa", "m"),
+            XML.replace("123456", "1,2"),
+            XML.replace("123456", "NaN"),
+            XML.replace("parameter=\"n\"", "parameter=\"missing\""),
+            "<!DOCTYPE x><x/>".to_string(),
+        ] {
             assert!(apply(&mut Session::default(), &json!({}), &input).is_err());
         }
     }
