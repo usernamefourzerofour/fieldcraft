@@ -236,7 +236,8 @@ fn apply(s: &mut Session, p: &Value, xml: &str) -> Result<Value> {
         report.push(json!({"source": source, "name": target, "material_si": m}));
         s.model.add_material(target, m)?;
     }
-    Ok(json!({"materials": report, "warnings": warnings}))
+    let summary = format!("Imported {} material(s) with {} warning(s)", report.len(), warnings.len());
+    Ok(json!({"summary": summary, "materials": report, "warnings": warnings}))
 }
 
 #[cfg(test)]

@@ -115,6 +115,7 @@ enum PickerAction {
     DeckPath {
         opening: u64,
     },
+    AnsysPath { opening: u64 },
     /// File › Run Script…: run the chosen JSON script.
     Script,
 }
@@ -1172,8 +1173,9 @@ impl ModelApp {
                 d.refused = None;
                 true
             }
-            PickerAction::DeckPath { opening } => {
-                let Some(d) = self.dialog.as_mut().filter(|d| d.opening == opening && d.command == "deck.read") else { return false };
+            PickerAction::DeckPath { opening } | PickerAction::AnsysPath { opening } => {
+                let command = if matches!(action, PickerAction::AnsysPath { .. }) { "model.material.import_ansys" } else { "deck.read" };
+                let Some(d) = self.dialog.as_mut().filter(|d| d.opening == opening && d.command == command) else { return false };
                 let Ok(mut params) = serde_json::from_str::<serde_json::Map<String, Value>>(&d.text) else { return false };
                 params.insert("path".into(), json!(path));
                 d.text = Value::Object(params).to_string();
@@ -1843,6 +1845,12 @@ impl ModelApp {
         let params = serde_json::from_str::<Value>(&d.text).unwrap_or(Value::Null);
         let name = params["path"].as_str().filter(|p| !p.is_empty()).map(str::to_owned).unwrap_or_else(|| format!("{}.vol", self.model_name()));
         self.pick_file(FilePicker::Save { name, filters: vec![Filter::new("Netgen mesh", &["vol"])] }, PickerAction::VolPath { opening: d.opening });
+    }
+
+    pub(crate) fn browse_ansys_path(&mut self) {
+        let Some(d) = self.dialog.as_ref().filter(|d| d.command == "model.material.import_ansys") else { return };
+        let filters = std::iter::once(Filter::cased("Ansys Engineering Data", &["xml"])).chain(all_files()).collect();
+        self.pick_file(FilePicker::Open { filters }, PickerAction::AnsysPath { opening: d.opening });
     }
 
     /// Choose an input deck file without submitting the Read Deck form.
@@ -3562,6 +3570,20 @@ pub(crate) mod tests {
         assert!(!app.picked_file(PickerAction::VolPath { opening: old_opening }, "stale.vol".into()));
         assert_eq!(serde_json::from_str::<Value>(&app.dialog.as_ref().unwrap().text).unwrap()["path"], "custom.vol");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn ansys_picker_preserves_selection_and_does_not_submit() {
+        let mut app = ModelApp::new(Session::default());
+        app.open_form("model.material.import_ansys", json!({"material": "A"}));
+        let chooser = deferred(&mut app);
+        app.browse_ansys_path();
+        assert!(app.picker.is_some());
+        *chooser.answer.borrow_mut() = Some(Some("input.xml".into()));
+        app.poll_picker();
+        let selected: Value = serde_json::from_str(&app.dialog.as_ref().unwrap().text).unwrap();
+        assert_eq!(selected["material"], "A");
+        assert_eq!(selected["path"], "input.xml");
     }
 
     #[test]

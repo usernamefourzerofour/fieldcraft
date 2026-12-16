@@ -499,7 +499,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
     };
     let spec_id = spec.id;
     let browse_path = match spec_id {
-        "deck.read" => Some(can_open),
+        "deck.read" | "model.material.import_ansys" => Some(can_open),
         "mesh.export.vol" => Some(can_save),
         _ => None,
     };
@@ -910,6 +910,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
         match spec_id {
             "mesh.export.vol" => app.browse_vol_path(),
             "deck.read" => app.browse_deck_path(),
+            "model.material.import_ansys" => app.browse_ansys_path(),
             _ => {}
         }
     } else if !editing && let Some((collection, path)) = create {

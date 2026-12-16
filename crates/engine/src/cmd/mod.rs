@@ -1,5 +1,6 @@
 //! The command registry. Each area has its own module; [`ALL`] lists every command.
 
+mod ansys;
 mod block;
 pub(crate) mod bond_find;
 mod cells;
@@ -45,7 +46,6 @@ mod external;
 mod fluid_forces;
 mod fluid_measure;
 mod fluid_region;
-mod ansys;
 mod library;
 mod midsurface;
 mod mirror;
