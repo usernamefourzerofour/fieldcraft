@@ -71,6 +71,8 @@ impl Values<'_> {
         }
         let unit = match qualifier(param, "Units").filter(|s| !s.is_empty()) {
             Some(u) => u.to_owned(),
+            // Project XML can omit Unitless entirely for a dimensionless parameter.
+            None if quantity == Q::Dimensionless && !detail.children().any(|x| x.has_tag_name("Units")) => String::new(),
             None => units(detail)?,
         };
         let mut labels = unit.split(',');
@@ -323,7 +325,7 @@ mod tests {
     <ParameterValue parameter="e"><Data>123456</Data><Qualifier name="Units">MPa</Qualifier></ParameterValue>
     </PropertyData></BulkDetails></Material>
     <Metadata><PropertyDetails id="elastic"><Name>Elasticity</Name></PropertyDetails>
-    <ParameterDetails id="n"><Name>Poisson's Ratio</Name><Unitless/></ParameterDetails>
+    <ParameterDetails id="n"><Name>Poisson's Ratio</Name></ParameterDetails>
     <ParameterDetails id="e"><Name>Young's Modulus</Name><Units><Unit><Name>Pa</Name></Unit></Units></ParameterDetails>
     </Metadata></MatML_Doc></Materials></EngineeringData>"#;
 
