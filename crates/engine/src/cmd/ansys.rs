@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fieldcraft_io::roots::Access;
+use fieldcraft_model::{TemperatureDependent, TemperatureTable};
 use fieldcraft_model::materials::{Directional, Elastic, Material, Plastic, Strength, Thermal};
 use fieldcraft_model::units::{Quantity as Q, Unit};
 use roxmltree::{Document, Node, ParsingOptions};
@@ -61,26 +62,66 @@ fn units(detail: N<'_>) -> Result<String> {
 struct Values<'a>(BTreeMap<&'a str, (N<'a>, N<'a>)>);
 
 impl Values<'_> {
-    fn get(&self, key: &str, quantity: Q) -> Result<f64> {
+    fn series(&self, key: &str, quantity: Q) -> Result<Vec<f64>> {
         let &(param, detail) = self.0.get(key).ok_or_else(|| bad(format!("Missing {key}")))?;
-        let value = child(param, "Data")?.text().unwrap_or_default().trim().parse::<f64>()
-            .ok().filter(|v| v.is_finite()).ok_or_else(|| bad(format!("{key} needs one finite constant. Tables are unsupported")))?;
+        let data = child(param, "Data")?.text().unwrap_or_default();
+        let count = data.split(',').count();
+        if count > fieldcraft_model::curves::MAX_POINTS {
+            return Err(bad(format!("{key} exceeds the table limit")));
+        }
         let unit = match qualifier(param, "Units").filter(|s| !s.is_empty()) {
             Some(u) => u.to_owned(),
             None => units(detail)?,
         };
-        if unit.is_empty() && quantity == Q::Dimensionless {
-            return Ok(value);
+        let mut labels = unit.split(',');
+        let first = labels.next().unwrap_or_default();
+        let repeated = unit.contains(',');
+        if repeated && unit.split(',').count() != count {
+            return Err(bad(format!("Mismatched units for {key}")));
         }
-        if unit.is_empty() || unit.len() > 128 {
-            return Err(bad(format!("Invalid or missing units for {key}")));
+        let mut values = Vec::with_capacity(count);
+        for (i, token) in data.split(',').enumerate() {
+            let value = token.trim().parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| bad(format!("Invalid {key} value")))?;
+            let label = if i == 0 || !repeated { first } else { labels.next().unwrap_or_default() }.trim();
+            if label.is_empty() && quantity == Q::Dimensionless {
+                values.push(value);
+                continue;
+            }
+            if label.is_empty() || label.len() > 128 {
+                return Err(bad(format!("Invalid or missing units for {key}")));
+            }
+            let symbol = label.split_whitespace().map(|u| match u {
+                "C" => "°C",
+                "C^-1" => "K^-1",
+                other => other,
+            }).collect::<Vec<_>>().join("*");
+            let si = Unit::parse(&symbol).and_then(|u| quantity.to_si(value, &u)).map_err(|e| bad(format!("{key} [{label}]: {e}")))?;
+            values.push(si);
         }
-        let symbol = unit.split_whitespace().map(|u| match u {
-            "C" => "°C",
-            "C^-1" => "K^-1",
-            other => other,
-        }).collect::<Vec<_>>().join("*");
-        Unit::parse(&symbol).and_then(|u| quantity.to_si(value, &u)).map_err(|e| bad(format!("{key} [{unit}]: {e}")))
+        Ok(values)
+    }
+
+    fn get(&self, key: &str, q: Q) -> Result<f64> {
+        match self.series(key, q)?.as_slice() {
+            [value] => Ok(*value),
+            _ => Err(bad(format!("A table for {key} is unsupported"))),
+        }
+    }
+
+    fn curve(&self, key: &str, q: Q, dest: &mut Option<TemperatureTable>) -> Result<f64> {
+        let values = self.series(key, q)?;
+        if let [value] = values.as_slice() {
+            return Ok(*value);
+        }
+        let temperatures = self.series("Temperature", Q::Temperature)?;
+        if temperatures.len() != values.len() {
+            return Err(bad(format!("Mismatched temperature rows for {key}")));
+        }
+        let table = TemperatureTable(temperatures.into_iter().zip(values).map(|(t,v)| [t,v]).collect());
+        table.validate(key)?;
+        let value = table.value(fieldcraft_model::units::CELSIUS_ZERO + 20.0);
+        *dest = Some(table);
+        Ok(value)
     }
 
     fn elastic(&self) -> Result<Elastic> {
@@ -118,6 +159,7 @@ fn resolve<'a>(meta: &Metadata<'a>, n: N<'a>, attr: &str, tag: &str) -> Result<N
 
 fn convert(bulk: N<'_>, meta: &Metadata<'_>, warnings: &mut Vec<String>) -> Result<Material> {
     let mut m = Material::default();
+    let mut curves = TemperatureDependent::default();
     let mut seen = BTreeSet::new();
     let (mut conductivity, mut specific_heat, mut expansion, mut reference) = (None, None, None, None);
     let (mut yield_strength, mut ultimate, mut bilinear) = (None, None, None);
@@ -136,9 +178,12 @@ fn convert(bulk: N<'_>, meta: &Metadata<'_>, warnings: &mut Vec<String>) -> Resu
         }
         match key {
             "Elasticity" => m.elastic = Some(v.elastic()?),
-            "Density" => m.density = Some(v.get(key, Q::Density)?),
+            "Density" => m.density = Some(v.curve(key, Q::Density, &mut curves.density)?),
+            "Thermal Conductivity" if v.0.contains_key(key) => {
+                conductivity = Some(Directional::Isotropic(v.curve(key, Q::ThermalConductivity, &mut curves.conductivity)?));
+            }
             "Thermal Conductivity" => conductivity = Some(v.directional(key, Q::ThermalConductivity)?),
-            "Specific Heat" => specific_heat = Some(v.get(key, Q::SpecificHeat)?),
+            "Specific Heat" => specific_heat = Some(v.curve(key, Q::SpecificHeat, &mut curves.specific_heat)?),
             "Coefficient of Thermal Expansion" if qualifier(prop, "Definition") != Some("Instantaneous") => {
                 expansion = Some(v.directional(key, Q::ThermalExpansion)?);
             }
@@ -177,6 +222,10 @@ fn convert(bulk: N<'_>, meta: &Metadata<'_>, warnings: &mut Vec<String>) -> Resu
             warnings.push(format!("{}: no zero-strain temperature, using 0 °C", name(bulk)?));
         }
         m.thermal = Some(Thermal { conductivity, specific_heat, expansion, reference_temperature: reference.unwrap_or(fieldcraft_model::units::CELSIUS_ZERO) });
+    }
+    if !curves.is_empty() {
+        warnings.push(format!("{}: temperature curves retained. Constant properties use 20 °C, clamped to the available range", name(bulk)?));
+        m.temperature_dependent = Some(curves);
     }
     m.validate()?;
     Ok(m)
@@ -261,6 +310,25 @@ mod tests {
         let reply = apply(&mut s, &json!({"material": "A & B", "name": "B"}), XML).unwrap();
         assert_eq!(reply["materials"][0]["material_si"]["elastic"]["young"], 123456000000.0);
         assert!(apply(&mut s, &json!({"name":"B"}), XML).is_err());
+    }
+
+    #[test]
+    fn temperatures_and_mixed_units() {
+        let xml = r#"<EngineeringData><Materials><MatML_Doc><Material><BulkDetails><Name>T</Name>
+        <PropertyData property="p">
+        <ParameterValue parameter="r"><Data>1,900</Data><Qualifier name="Units">g cm^-3,kg m^-3</Qualifier></ParameterValue>
+        <ParameterValue parameter="t"><Data>0,40</Data><Qualifier name="Units">C,C</Qualifier></ParameterValue>
+        </PropertyData></BulkDetails></Material><Metadata>
+        <PropertyDetails id="p"><Name>Density</Name></PropertyDetails>
+        <ParameterDetails id="r"><Name>Density</Name></ParameterDetails>
+        <ParameterDetails id="t"><Name>Temperature</Name></ParameterDetails>
+        </Metadata></MatML_Doc></Materials></EngineeringData>"#;
+        let mut s = Session::default();
+        assert!(apply(&mut s, &json!({}), xml).is_err());
+        let reply = apply(&mut s, &json!({"allow_partial": true}), xml).unwrap();
+        let m = &reply["materials"][0]["material_si"];
+        assert_eq!(m["density"], 950.0);
+        assert_eq!(m["temperature_dependent"]["density"][1][0], 313.15);
     }
 
     #[test]
