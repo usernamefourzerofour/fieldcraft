@@ -2502,6 +2502,7 @@ dependencies = [
  "libm",
  "log",
  "png",
+ "roxmltree",
  "serde",
  "serde_json",
  "sysinfo",

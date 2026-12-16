@@ -686,6 +686,7 @@ pub static CATALOGUE: &[Capability] = &[
         "Add a material from the built-in library of standard steels and alloys",
         &["model.material.library.list"],
     ),
+    ready("model.material.import_ansys", "Import Ansys XML", Materials, "Materials", "Import user-supplied Engineering Data XML materials"),
     soon("model.material.calibrate", "Calibrate", Materials, "Materials", "M17", "Fit material constants to test data"),
     ready_more(
         "model.section.create",

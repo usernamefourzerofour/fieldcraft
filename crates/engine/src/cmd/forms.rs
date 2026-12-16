@@ -34,6 +34,13 @@ macro_rules! existing {
 
 pub const SET_DELETE: &[Field] = existing!("Set", C::Set);
 pub const MATERIAL_DELETE: &[Field] = existing!("Material", C::Material);
+pub const ANSYS_XML: &[Field] = &[
+    path("path", "Engineering Data XML", false).req().help("Select a UTF-8 Ansys Engineering Data XML file."),
+    text("material", "Source material").hint("all materials").help("Optional exact material name in the XML."),
+    text("name", "New name").help("Optional new name for a single material. Existing materials are never overwritten."),
+    flag("allow_partial", "Allow partial import").help("Accept reported omissions. Tables and invalid units in supported properties still stop the import."),
+];
+
 pub const MATERIAL_LIBRARY_LIST: &[Field] =
     &[choice("family", "Family", fieldcraft_model::library::FAMILIES).help("Optional family filter; empty lists every cited entry.")];
 pub const MATERIAL_LIBRARY: &[Field] = &[

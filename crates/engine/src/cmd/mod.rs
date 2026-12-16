@@ -45,6 +45,7 @@ mod external;
 mod fluid_forces;
 mod fluid_measure;
 mod fluid_region;
+mod ansys;
 mod library;
 mod midsurface;
 mod mirror;
@@ -95,6 +96,7 @@ pub static ALL: &[CommandSpec] = &[
     model::INFO,
     library::LIST,
     library::ADD,
+    ansys::IMPORT,
     geometry::OPEN,
     step::EXPORT,
     geometry::BODIES,
