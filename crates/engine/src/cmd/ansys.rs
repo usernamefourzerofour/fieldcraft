@@ -278,7 +278,11 @@ fn apply(s: &mut Session, p: &Value, xml: &str) -> Result<Value> {
             continue;
         }
         let m = convert(bulk, &meta, &mut warnings).map_err(|e| bad(format!("{source}: {e}")))?;
-        pending.push((source, rename.unwrap_or(source), m));
+        let target = match rename {
+            Some(custom) => custom.to_owned(),
+            None => fieldcraft_model::suggest_name(source).ok_or_else(|| bad(format!("Give {source} a FieldCraft name")))?,
+        };
+        pending.push((source, target, m));
         if pending.len() > 4096 || warnings.len() > 4096 {
             return Err(bad("Engineering Data import limit exceeded"));
         }
@@ -295,14 +299,14 @@ fn apply(s: &mut Session, p: &Value, xml: &str) -> Result<Value> {
     let mut names = BTreeSet::new();
     for (_, target, _) in &pending {
         fieldcraft_model::check_name("material", target)?;
-        if s.model.material(target).is_some() || !names.insert(*target) {
+        if s.model.material(target).is_some() || !names.insert(target.as_str()) {
             return Err(bad(format!("Material {target} already exists. Select one source material and give it a new name")));
         }
     }
     let mut report = Vec::new();
     for (source, target, m) in pending {
         report.push(json!({"source": source, "name": target, "material_si": m}));
-        s.model.add_material(target, m)?;
+        s.model.add_material(&target, m)?;
     }
     let summary = format!("Imported {} material(s) with {} warning(s)", report.len(), warnings.len());
     Ok(json!({"summary": summary, "materials": report, "warnings": warnings}))
@@ -341,8 +345,9 @@ mod tests {
         let mut s = Session::default();
         apply(&mut s, &json!({"material": "B"}), &xml).unwrap();
         assert!(apply(&mut s, &json!({}), &xml).is_err());
-        assert!(s.model.material("A & B").is_none());
+        assert!(s.model.material("A___B").is_none());
         let reply = apply(&mut Session::default(), &json!({}), &xml).unwrap();
+        assert_eq!(reply["materials"][0]["name"], "A___B");
         assert_eq!(reply["materials"][1]["material_si"]["elastic"]["young"], 120000000000.0);
     }
 

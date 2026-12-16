@@ -5,6 +5,7 @@ Use the XML file in a Workbench project's `dp0/SYS/ENGD` folder or a MatML libra
 The source stays unchanged. Never share proprietary XML with a public issue or repository.
 
 Leave **Source material** empty for the entire library or enter an exact material name.
+By default FieldCraft replaces spaces and punctuation with underscores, prefixes numeric names with N and truncates long names to the model limit. The report retains the original name.
 Use **New name** to rename one material. A conflict with an existing name cancels the command.
 Review omissions before enabling **Allow partial import**. Check the resulting material definitions and assign them to sections.
 For orthotropic materials, check that the section axes correspond to the source material axes.
@@ -18,7 +19,7 @@ The same command works from a CLI script or MCP.
     "params": {
       "path": "EngineeringData.xml",
       "material": "Example alloy",
-      "name": "Bracket alloy"
+      "name": "Bracket_alloy"
     }
   }
 ]
