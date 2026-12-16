@@ -30,7 +30,7 @@ pub const ACCENT: &str = "form";
 pub const ALIASES: &[(&str, &str, &str)] = &[
     ("model.material.strength", "shield", ""),
     ("model.material.library.add", "library", ""),
-    ("model.material.import_ansys", "library", ""),
+    ("model.material.import_ansys", "render_from_material", ""),
     ("solve.history", "timeline_1d", ""),
     ("mesh.seed.face", "surface", ""),
     ("mesh.size.growth", "measure", ""),
@@ -90,7 +90,7 @@ pub const ALIASES: &[(&str, &str, &str)] = &[
     // Stand-ins for working commands whose own icon is not drawn yet.
     ("model.cyclic_symmetry.create", "pattern_circ", ""),
     ("model.material.library.add", "library", ACCENT),
-    ("model.material.import_ansys", "library", ACCENT),
+    ("model.material.import_ansys", "render_from_material", ACCENT),
     ("solve.history", "timeline_1d", ACCENT),
     ("mesh.seed.face", "surface", ACCENT),
     ("mesh.size.growth", "measure", ACCENT),
